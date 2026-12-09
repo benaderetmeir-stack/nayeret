@@ -2,12 +2,12 @@
 import { FirebaseStore, DemoStore, FREE_BYTES } from "./store.js?v=20261209";
 import { DriveStore, googleAuthUrl, takeAuthFromHash, tokenMinutesLeft, googleEmail } from "./gdrive.js?v=20261209";
 import { fileToPages, makeThumb, isPdf, loadImage, compressCanvasSource } from "./images.js?v=20261209";
-import { recognize } from "./ocr.js?v=20261209";
+import { recognize } from "./ocr.js?v=202612092";
 import { scanPage, scannerSupported } from "./scanner.js?v=20261209";
 import { getRate, curSign } from "./fx.js?v=20261209";
 import { supplierKey, missingRecurring, recurringList } from "./recur.js?v=20261209";
 import { priceAlerts, mergePrices } from "./prices.js?v=20261209";
-import { isPayment, isPayable, isAuthority, matchPayments, isProforma, findTaxInvoice, isReceipt, nameScore, creditedSum } from "./paymatch.js?v=20261209";
+import { isPayment, isPayable, isAuthority, matchPayments, isProforma, findTaxInvoice, isReceipt, nameScore, creditedSum, supplierScore, setOwnIds } from "./paymatch.js?v=202612092";
 import { COLS, KIND_LABEL, fmtMoney, fmtDate, sumOf, cellText, buildTablePdf, buildDocsPdf, buildCombinedPdf, buildExcel, downloadBlob, tryShare, fmtSize, localIso, fxNote, fxOrig, CATEGORIES, categorySummary, UNCAT, needsAllocation, missingAllocation, allocThreshold } from "./reports.js?v=20261209";
 
 const $ = (id) => document.getElementById(id);
@@ -217,7 +217,7 @@ $("loginForm").addEventListener("submit", async (e) => {
 
 async function enterApp() {
   $("loginView").hidden = true; $("appView").hidden = false;
-  try { state.settings = await state.store.getSettings(); }
+  try { state.settings = await state.store.getSettings(); setOwnIds(state.settings.ownIds); }
   catch (e) { console.error(e); toast("לא הצלחתי לטעון הגדרות. ייתכן שחסרה הרשאה למשתמש.", 6000); state.settings = { closedMonths: [], recentEmails: [], vatRate: 18 }; }
   $("bizName").textContent = state.settings.businessName || "";
   lsSet("nr_biz", state.settings.businessName || "");
@@ -399,7 +399,7 @@ async function creditCandidates(meta, id) {
   const when = meta.date || localIso(new Date());
   const all = await state.store.listByRange(dayShift(when, -365), dayShift(when, 60));
   return all.filter((x) => x.id !== id && x.kind === "invoice" && !isCredit(x) && (Number(x.total) - creditedSum(x)) > 1)
-    .map((x) => ({ x, s: nameScore(meta.supplier || "", x.supplier || "") }))
+    .map((x) => ({ x, s: supplierScore(meta, meta.supplier || "", x, x.supplier || "") }))
     .sort((a, b) => (b.s ?? 0) - (a.s ?? 0) || Math.abs(daysBetween(a.x.date || when, when)) - Math.abs(daysBetween(b.x.date || when, when)));
 }
 async function linkCredit(creditId, credit, inv) {
@@ -456,7 +456,7 @@ $("vwLink").onclick = async () => {
       $("pkList").innerHTML = pickItems.length ? pickItems.map((x, i) => `<li><button type="button" class="at-item" data-pk="${i}"><b>${esc(x.supplier || "")} · ₪${fmtMoney(x.total || 0)}</b><span class="hint">${fmtDate(x.date)}${x.invoiceNumber ? ` · מס' ${esc(x.invoiceNumber)}` : ""}${creditedSum(x) ? ` · זוכה כבר ₪${fmtMoney(creditedSum(x))}` : ""}</span></button></li>`).join("") : `<li class="hint">לא מצאתי חשבוניות מתאימות.</li>`;
     } else {
       const open = await listOpen();
-      pickItems = open.map((o) => ({ o, s: nameScore(o.name || o.supplier || "", row.supplier || "") ?? 0 })).sort((a, b) => b.s - a.s).map((x) => x.o);
+      pickItems = open.map((o) => ({ o, s: supplierScore(o, o.name || o.supplier || "", row, row.supplier || "") ?? 0 })).sort((a, b) => b.s - a.s).map((x) => x.o);
       $("pkTitle").textContent = "לאיזו קבלה שייכת החשבונית?";
       $("pkHint").textContent = "קבלות ודרישות תשלום שעדיין מחכות לחשבונית מס:";
       $("pkList").innerHTML = pickItems.length ? pickItems.map((o, i) => `<li><button type="button" class="at-item" data-pk="${i}"><b>${esc(o.docType || "קבלה")} · ${esc(o.name || "")} · ₪${fmtMoney(o.amount || 0)}</b><span class="hint">${fmtDate(o.date)}${linkedSum(o) ? ` · חסר ₪${fmtMoney(remainingOf(o))}` : ""}</span></button></li>`).join("") : `<li class="hint">אין קבלות פתוחות.</li>`;
@@ -491,7 +491,7 @@ async function openLinkDlg(row) {
   try { all = await state.store.listByRange(dayShift(row.date || localIso(new Date()), -30), dayShift(row.date || localIso(new Date()), 365)); } catch (e) { console.error(e); }
   const inv = all.filter((x) => x.kind === "invoice");
   const who = row.name || row.supplier || "";
-  const same = inv.filter((x) => { const s = nameScore(who, x.supplier || ""); return s === null || s >= 0.5; });
+  const same = inv.filter((x) => { const s = supplierScore(row, who, x, x.supplier || ""); return s === null || s >= 0.5; });
   const mine = new Set((row.linked || []).map((x) => x.id));
   linkCands = (same.length ? same : inv).filter((x) => !x.paidBy || x.paidBy.id === row.id || mine.has(x.id)).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   $("lkHint").textContent = same.length ? `חשבוניות מ${who} מהתקופה שאחרי ה${row.docType || "מסמך"}:` : `לא מצאתי חשבוניות מ${who}. אלה כל החשבוניות מהתקופה:`;
@@ -578,7 +578,7 @@ async function offerLinkFor(id, meta) {
   const total = Number(meta.total) || 0;
   // אותו ספק. התאריך יכול להיות לפני או אחרי הקבלה (חשבוניות שמגיעות בחלקים), הקרוב ביותר קודם
   const when = meta.date || localIso(new Date());
-  const r = open.filter((o) => { const s = nameScore(o.name || o.supplier || "", meta.supplier || ""); return s !== null && s >= 0.5 && Math.abs(daysBetween(o.date || when, when)) <= 365; })
+  const r = open.filter((o) => { const s = supplierScore(o, o.name || o.supplier || "", meta, meta.supplier || ""); return s !== null && s >= 0.5 && Math.abs(daysBetween(o.date || when, when)) <= 365; })
     .sort((a, b) => Math.abs(daysBetween(a.date || when, when)) - Math.abs(daysBetween(b.date || when, when)))[0];
   if (!r) return;
   if (!linkedSum(r) && Math.abs(total - (Number(r.amount) || 0)) <= 1) return;   // אותו סכום בדיוק: מתחבר לבד
@@ -1207,7 +1207,7 @@ function collectMeta() {
   const date = dateEl().value;
   const month = $("rvMonth").value || (date ? date.slice(0, 7) : ymOf(new Date()));
   const origMonth = date ? date.slice(0, 7) : month;
-  const meta = { kind, date, month, origMonth, late: origMonth !== month && isClosed(origMonth), note: $("rvNote").value.trim(), details: $("rvDetails").value.trim() };
+  const meta = { kind, date, month, origMonth, late: origMonth !== month && isClosed(origMonth), note: $("rvNote").value.trim(), details: $("rvDetails").value.trim(), supplierId: up.src?.supplierId || "" };
   if (kind === "invoice") {
     Object.assign(meta, {
       supplier: $("rvSupplier").value.trim(), invoiceNumber: $("rvInvNo").value.trim(), allocation: $("rvAlloc").value.replace(/\D/g, ""), exempt: $("rvExempt").checked,
@@ -1235,6 +1235,12 @@ function collectMeta() {
 }
 // קטגוריה / סוג מסמך חדשים נשמרים לרשימה, וזיכרון ספקים ומחירים מתעדכן
 function rememberMeta(meta) {
+  // מספר העוסק של העסק עצמו (מופיע כ"לקוח" בחשבוניות): לא להתאים ספקים לפיו
+  const own = up.src?.customerId;
+  if (own && !(state.settings.ownIds || []).includes(own)) {
+    state.settings.ownIds = [...(state.settings.ownIds || []), own].slice(-5); setOwnIds(state.settings.ownIds);
+    state.store.saveSettings({ ownIds: state.settings.ownIds }).catch(() => {});
+  }
   if (meta.kind === "invoice" && meta.category && !catList().includes(meta.category)) {
     state.settings.customCats = [...(state.settings.customCats || []), meta.category].slice(-20);
     state.store.saveSettings({ customCats: state.settings.customCats }).catch(() => {});

@@ -34,6 +34,15 @@ function sameWord(x, y) {
   if (n < 4) return false;
   return editDist(x, y) <= (n >= 7 ? 2 : 1);
 }
+// מספרי העוסק של העסק עצמו (כלקוח): לא להתאים לפיהם
+let OWN = new Set();
+export const setOwnIds = (ids) => { OWN = new Set(ids || []); };
+// אותו ספק? קודם לפי מספר עוסק (אותו מספר בכל שפה), אחר כך לפי השם
+export function supplierScore(a, aName, b, bName) {
+  const x = a?.supplierId, y = b?.supplierId;
+  if (x && y && x === y && !OWN.has(x)) return 1;
+  return nameScore(aName, bName);
+}
 export function nameScore(a, b) {
   const A = [...new Set(supplierKey(a).split(" ").filter(Boolean))], B = [...new Set(supplierKey(b).split(" ").filter(Boolean))];
   if (!A.length || !B.length) return null;   // אין שם להשוואה
@@ -56,7 +65,7 @@ export function matchPayments(invoices, payments, ownName = "") {
       if (Math.abs(tot - amt) > 1) continue;
       if ((p.notWith || []).includes(inv.id) || (inv.notWith || []).includes(p.id)) continue;   // בוטל ידנית
       const d = days(p.date, inv.date); if (d > MAX_DAYS) continue;
-      const scores = payNames(p).map((n) => nameScore(n, targetName(inv))).filter((x) => x !== null);
+      const scores = payNames(p).map((n) => supplierScore(p, n, inv, targetName(inv))).filter((x) => x !== null);
       const ns = scores.length ? Math.max(...scores) : null;
       const exact = Math.abs(tot - amt) < 0.01;
       if (ns !== null && ns < 0.5 && !(exact && d <= 60)) continue;   // שם אחר: רק סכום מדויק ועד 60 יום
@@ -82,7 +91,7 @@ export function findTaxInvoice(req, docs) {
     if (inv.kind !== "invoice" || !inv.date || Math.abs(Number(inv.total) - amt) > 1) continue;
     const d = (new Date(inv.date) - new Date(req.date)) / 86400000;
     if (d < -15 || d > 120) continue;
-    const ns = nameScore(req.name || req.supplier || "", inv.supplier || "");
+    const ns = supplierScore(req, req.name || req.supplier || "", inv, inv.supplier || "");
     if (ns !== null && ns < 0.5) continue;
     if (Math.abs(d) < bestD) { best = inv; bestD = Math.abs(d); }
   }

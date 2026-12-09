@@ -8,8 +8,10 @@ Look at the page images (all pages belong to ONE document) and return ONLY a JSO
 {
   "kind": "invoice" | "other",
   "docType": string,          // for "other" choose the closest from: "תלוש שכר", "דוח קופות גמל / פנסיה", "העברת משכורת", "דף בנק", "דף כרטיס אשראי", "תעודת משלוח", "אישור תשלום", "ביטוח לאומי", "מס הכנסה", "מע\"מ", "הסכם / חוזה", "ביטוח", "דרישת תשלום", "חשבון עסקה", "הצעת מחיר"; if none fits, a short Hebrew label. For invoices: "חשבונית מס", "חשבונית מס קבלה", "קבלה"
-  "supplier": string,         // for invoices/receipts: issuing business name as printed
-  "name": string,             // for other paperwork: the main person/company name (employee, bank, supplier). For a payment confirmation / bank transfer: the RECIPIENT who got the money (not the payer, not the bank)
+  "supplier": string,         // for invoices/receipts: issuing business name as printed. If the name appears in BOTH Hebrew and English, ALWAYS use the Hebrew name
+  "supplierId": string,       // the ISSUER's business number (עוסק מורשה / ח.פ / ע.מ / מס' עוסק, usually 9 digits) as printed near the issuer's name or in the header/footer. NOT the customer's number. "" if not printed
+  "customerId": string,       // the CUSTOMER's / recipient's business number if printed (לכבוד ... ח.פ / ע.מ), else ""
+  "name": string,             // for other paperwork: the main person/company name (employee, bank, supplier). Prefer the Hebrew name when both Hebrew and English appear. For a payment confirmation / bank transfer: the RECIPIENT who got the money (not the payer, not the bank)
   "invoiceNumber": string,    // invoice/receipt number only, digits and dashes, "" if none
   "allocationNumber": string, // מספר הקצאה (Israeli tax authority allocation number, usually 9 digits, printed near "מספר הקצאה" / "מס' הקצאה"), digits only, "" if not printed
   "date": "YYYY-MM-DD",       // document date (not print date); "" if unreadable. If the document shows only a month and year (e.g. a payslip for "09/26" or "ספטמבר 2026"), give the 1st of that month and set monthOnly true
@@ -64,6 +66,8 @@ function isoDate(v) {
 
 const PROFORMA_RE = /דרישת תשלום|חשבון עסקה|הצעת מחיר|פרופורמה|proforma/i;
 const lastDay = (iso) => { const [y, m] = iso.split("-").map(Number); return `${iso.slice(0, 7)}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`; };
+// מספר עוסק / ח.פ: 8-9 ספרות בלבד
+const bizId = (v) => { const d = String(v || "").replace(/\D/g, ""); return d.length >= 8 && d.length <= 9 ? d.padStart(9, "0") : ""; };
 export function normalizeResult(r) {
   r = r || {};
   // מסמך עם חודש ושנה בלבד (למשל תלוש "09/26"): תמיד היום האחרון של החודש, כדי שיהיה אחיד
@@ -72,6 +76,8 @@ export function normalizeResult(r) {
     kind: r.kind === "other" ? "other" : "invoice",
     docType: String(r.docType || "").trim(),
     supplier: String(r.supplier || "").trim(),
+    supplierId: bizId(r.supplierId),
+    customerId: bizId(r.customerId),
     name: String(r.name || "").trim(),
     invoiceNumber: String(r.invoiceNumber || "").replace(/\s+/g, "").trim(),
     allocation: String(r.allocationNumber || "").replace(/\D/g, ""),
@@ -102,6 +108,7 @@ export function normalizeResult(r) {
     if (out.amount == null) out.amount = out.total;
   }
   if (out.kind === "other" && !out.name) out.name = out.supplier;
+  if (out.supplierId && out.supplierId === out.customerId) out.supplierId = "";   // התבלבל עם המספר של הלקוח
   return out;
 }
 
