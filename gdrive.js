@@ -1,7 +1,7 @@
 // ניירת עסק בכניסה עם גוגל: כל המסמכים נשמרים בגוגל דרייב של המשתמש עצמו (תיקייה "ניירת עסק").
 // הרשאה מצומצמת (drive.file): האפליקציה רואה רק קבצים שהיא עצמה יצרה, לא את שאר הדרייב.
 // אותו ממשק כמו FirebaseStore / DemoStore ב-store.js, כך ששאר האפליקציה לא משתנה.
-import { DEFAULT_SETTINGS, docBytes } from "./store.js?v=20261125";
+import { DEFAULT_SETTINGS, docBytes } from "./store.js?v=20261209";
 
 export const GOOGLE_SCOPE = "https://www.googleapis.com/auth/drive.file email";
 const TOK_KEY = "nr_gtok", MAIL_KEY = "nr_gmail";

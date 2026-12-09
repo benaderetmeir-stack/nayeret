@@ -1,5 +1,5 @@
 // התאמה בין חשבוניות לאישורי תשלום: אותו סכום, שם ספק דומה, תאריכים קרובים
-import { supplierKey } from "./recur.js?v=20261125";
+import { supplierKey } from "./recur.js?v=20261209";
 
 // אישור תשלום לספק (לא משכורת, לא דף בנק)
 export const isReceipt = (r) => r.kind === "other" && (r.docType || "").trim() === "קבלה";   // קבלה בלי חשבונית מס
@@ -9,15 +9,37 @@ export const isPayment = (r) => isReceipt(r) || r.kind === "other" && /אישו�
 export const isPayable = (r) => r.kind === "other" && /קופות גמל|פנסיה|ביטוח לאומי|ביטוח|מס הכנסה|מע"?מ|ניכויים/.test(r.docType || "");
 // תשלום לרשות או לקרן: לא צריך חשבונית
 export const isAuthority = (r) => /ביטוח לאומי|מס הכנסה|רשות המסים|מע"?מ|פנסיה|גמל|השתלמות|מגדל|הראל|מנורה|הפניקס|מיטב|אלטשולר|מור |אנליסט|ילין/.test(`${r.name || ""} ${r.details || ""}`);
-const targetAmount = (t) => Number(t.kind === "invoice" ? t.total : t.amount);
+// חשבונית שקיבלה זיכוי: מה שנשאר לשלם
+export const creditedSum = (t) => (t.credits || []).reduce((s, x) => s + (Number(x.total) || 0), 0);
+const targetAmount = (t) => t.kind === "invoice" ? Number(t.total) - creditedSum(t) : Number(t.amount);
 const targetName = (t) => t.kind === "invoice" ? t.supplier : (t.name || "");
 const MAX_DAYS = 75;
 const days = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
+// כמה אותיות צריך לשנות כדי לעבור ממילה למילה
+function editDist(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// אותה מילה, גם עם טעות זיהוי קטנה: אות אחת במילה של 4 אותיות ומעלה, עד 2 במילה של 7 ומעלה. מספרים רק בדיוק
+function sameWord(x, y) {
+  if (x === y) return true;
+  if (/\d/.test(x) || /\d/.test(y)) return false;
+  const n = Math.min(x.length, y.length);
+  if (n < 4) return false;
+  return editDist(x, y) <= (n >= 7 ? 2 : 1);
+}
 export function nameScore(a, b) {
-  const A = new Set(supplierKey(a).split(" ").filter(Boolean)), B = new Set(supplierKey(b).split(" ").filter(Boolean));
-  if (!A.size || !B.size) return null;   // אין שם להשוואה
-  let both = 0; for (const t of A) if (B.has(t)) both++;
-  return both / Math.min(A.size, B.size);
+  const A = [...new Set(supplierKey(a).split(" ").filter(Boolean))], B = [...new Set(supplierKey(b).split(" ").filter(Boolean))];
+  if (!A.length || !B.length) return null;   // אין שם להשוואה
+  const used = new Set(); let both = 0;
+  for (const t of A) { const k = B.findIndex((u, i) => !used.has(i) && sameWord(t, u)); if (k >= 0) { used.add(k); both++; } }
+  return both / Math.min(A.length, B.length);
 }
 
 // מחזיר Map: מזהה מסמך ← המסמך שהותאם לו (בשני הכיוונים)

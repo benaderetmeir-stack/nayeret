@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700&family=Rubik:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=202611253">
+<link rel="stylesheet" href="style.css?v=202612093">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230FA3B1'/%3E%3Cpath d='M20 14h18l8 8v28H20z' fill='%23fff'/%3E%3Cpath d='M26 32h14M26 38h14M26 44h9' stroke='%230E6A8C' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -346,6 +346,7 @@
         <label class="field span2"><span>קטגוריה</span><select id="rvCat"></select></label>
         <label class="field span2" id="rvCatOtherBox" hidden><span>איזו קטגוריה? (כתבי בעצמך)</span><input id="rvCatOther" autocomplete="off"></label>
         <label class="check span2"><input type="checkbox" id="rvExempt"><span>עוסק פטור (מע"מ 0)</span></label>
+        <label class="check span2"><input type="checkbox" id="rvCredit"><span>חשבונית זיכוי (הסכומים נרשמים במינוס)</span></label>
         <label class="field"><span>סכום כולל ₪</span><input id="rvTotal" type="number" step="0.01" inputmode="decimal"></label>
         <label class="field"><span>מע"מ ₪</span><input id="rvVat" type="number" step="0.01" inputmode="decimal"></label>
         <label class="field"><span>לפני מע"מ ₪</span><input id="rvNet" type="number" step="0.01" inputmode="decimal"></label>
@@ -399,6 +400,7 @@
       <button class="btn btn-ghost btn-sm" id="vwPrint">הדפסה</button>
       <button class="btn btn-ghost btn-sm" id="vwDownload">הורדה</button>
       <button class="btn btn-ghost btn-sm" id="vwShare">שיתוף</button>
+      <button class="btn btn-ghost btn-sm" id="vwLink" hidden>📎 שיוך</button>
       <button class="btn btn-ghost btn-sm" id="vwEdit">עריכת פרטים</button>
       <button class="btn btn-danger btn-sm" id="vwDelete">מחיקה</button>
       <button class="icon-btn" data-close aria-label="סגירה">✕</button>
@@ -449,6 +451,13 @@
 </dialog>
 
 <!-- ===== אישור ===== -->
+<dialog id="pickDlg" class="dlg dlg-small">
+  <h2 class="panel-title" id="pkTitle"></h2>
+  <p class="hint" id="pkHint"></p>
+  <ul class="lk-list" id="pkList"></ul>
+  <div class="row-actions"><button class="btn btn-ghost" id="pkClose">ביטול</button></div>
+</dialog>
+
 <dialog id="openDlg" class="dlg dlg-small">
   <h2 class="panel-title">ממתינים לחשבונית מס</h2>
   <p class="hint">לחיצה על מסמך פותחת את בחירת החשבוניות ששייכות אליו.</p>
@@ -498,7 +507,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
-<script src="config.js?v=20261125"></script>
-<script type="module" src="app.js?v=202611254"></script>
+<script src="config.js?v=20261209"></script>
+<script type="module" src="app.js?v=202612094"></script>
 </body>
 </html>

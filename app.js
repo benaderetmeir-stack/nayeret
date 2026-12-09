@@ -1,14 +1,14 @@
 // ניירת INBAR — לוגיקת האפליקציה
-import { FirebaseStore, DemoStore, FREE_BYTES } from "./store.js?v=20261125";
-import { DriveStore, googleAuthUrl, takeAuthFromHash, tokenMinutesLeft, googleEmail } from "./gdrive.js?v=20261125";
-import { fileToPages, makeThumb, isPdf, loadImage, compressCanvasSource } from "./images.js?v=20261125";
-import { recognize } from "./ocr.js?v=20261125";
-import { scanPage, scannerSupported } from "./scanner.js?v=20261125";
-import { getRate, curSign } from "./fx.js?v=20261125";
-import { supplierKey, missingRecurring, recurringList } from "./recur.js?v=20261125";
-import { priceAlerts, mergePrices } from "./prices.js?v=20261125";
-import { isPayment, isPayable, isAuthority, matchPayments, isProforma, findTaxInvoice, isReceipt, nameScore } from "./paymatch.js?v=20261125";
-import { COLS, KIND_LABEL, fmtMoney, fmtDate, sumOf, cellText, buildTablePdf, buildDocsPdf, buildCombinedPdf, buildExcel, downloadBlob, tryShare, fmtSize, localIso, fxNote, fxOrig, CATEGORIES, categorySummary, UNCAT, needsAllocation, missingAllocation, allocThreshold } from "./reports.js?v=20261125";
+import { FirebaseStore, DemoStore, FREE_BYTES } from "./store.js?v=20261209";
+import { DriveStore, googleAuthUrl, takeAuthFromHash, tokenMinutesLeft, googleEmail } from "./gdrive.js?v=20261209";
+import { fileToPages, makeThumb, isPdf, loadImage, compressCanvasSource } from "./images.js?v=20261209";
+import { recognize } from "./ocr.js?v=20261209";
+import { scanPage, scannerSupported } from "./scanner.js?v=20261209";
+import { getRate, curSign } from "./fx.js?v=20261209";
+import { supplierKey, missingRecurring, recurringList } from "./recur.js?v=20261209";
+import { priceAlerts, mergePrices } from "./prices.js?v=20261209";
+import { isPayment, isPayable, isAuthority, matchPayments, isProforma, findTaxInvoice, isReceipt, nameScore, creditedSum } from "./paymatch.js?v=20261209";
+import { COLS, KIND_LABEL, fmtMoney, fmtDate, sumOf, cellText, buildTablePdf, buildDocsPdf, buildCombinedPdf, buildExcel, downloadBlob, tryShare, fmtSize, localIso, fxNote, fxOrig, CATEGORIES, categorySummary, UNCAT, needsAllocation, missingAllocation, allocThreshold } from "./reports.js?v=20261209";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -196,7 +196,7 @@ async function boot() {
   if (state.store.demo) {
     $("demoBanner").hidden = false;
     $("loginPassword").placeholder = "בתצוגה: כל סיסמה";
-    const { seedDemo } = await import("./demo.js?v=20261125");
+    const { seedDemo } = await import("./demo.js?v=20261209");
     await seedDemo(state.store);
   }
   state.store.onAuth((signed) => signed ? enterApp() : showLogin());
@@ -369,6 +369,8 @@ const waitMark = (r) => {
 };
 const allocMark = (r) => missingAllocation(r) ? `<span class="pill pill-alloc" title="חשבונית מעל ₪${allocThreshold(r.date).toLocaleString("he-IL")} לפני מע"מ בלי מספר הקצאה: אי אפשר לקזז את המע"מ. כדאי לבקש מהספק חשבונית עם מספר הקצאה">חסר מס' הקצאה</span> ` : "";
 function payMark(r) {
+  if (r.kind === "invoice" && (r.credit || Number(r.total) < 0)) return "";   // זיכוי: אין מה לשלם
+  if (r.kind === "invoice" && r.credits?.length && creditedSum(r) >= Number(r.total) - 1) return "";   // זוכתה במלואה
   const m = state.payMatch?.get(r.id);
   if (isTarget(r)) {
     const on = !!m || !!r.paid || !!r.receipt || !!r.paidBy;
@@ -383,6 +385,101 @@ function payMark(r) {
   if (isAuthority(r) || isReceipt(r)) return "";   // תשלום לרשות / לקרן: אין חשבונית. קבלה: "ממתין לחשבונית מס" מספיק
   return `<button type="button" class="pay-mark is-missing" data-pay title="לא נמצאה חשבונית לתשלום הזה · לחיצה מסמנת שיש" aria-label="חסרה חשבונית">חסרה חשבונית</button>`;
 }
+/* ---- חשבונית זיכוי ---- */
+const isCredit = (r) => r.kind === "invoice" && (r.credit || Number(r.total) < 0);
+function creditMark(r) {
+  if (isCredit(r)) return `<span class="pill pill-credit" title="${r.creditFor ? `זיכוי לחשבונית מ-${fmtDate(r.creditFor.date)}` : "חשבונית זיכוי · מורידה מהסכומים"}">זיכוי${r.creditFor ? " ✓" : ""}</span> `;
+  const c = r.kind === "invoice" ? creditedSum(r) : 0;
+  if (!c) return "";
+  const left = Number(r.total) - c;
+  return `<span class="pill pill-credit">${left <= 1 ? "זוכתה במלואה" : `זוכה ₪${fmtMoney(c)} · לתשלום ₪${fmtMoney(left)}`}</span> `;
+}
+const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
+async function creditCandidates(meta, id) {
+  const when = meta.date || localIso(new Date());
+  const all = await state.store.listByRange(dayShift(when, -365), dayShift(when, 60));
+  return all.filter((x) => x.id !== id && x.kind === "invoice" && !isCredit(x) && (Number(x.total) - creditedSum(x)) > 1)
+    .map((x) => ({ x, s: nameScore(meta.supplier || "", x.supplier || "") }))
+    .sort((a, b) => (b.s ?? 0) - (a.s ?? 0) || Math.abs(daysBetween(a.x.date || when, when)) - Math.abs(daysBetween(b.x.date || when, when)));
+}
+async function linkCredit(creditId, credit, inv) {
+  const amt = Math.abs(Number(credit.total) || 0);
+  const credits = [...(inv.credits || []).filter((c) => c.id !== creditId), { id: creditId, total: amt, date: credit.date || "" }];
+  await state.store.updateDoc(inv.id, { credits });
+  await state.store.updateDoc(creditId, { creditFor: { id: inv.id, date: inv.date || "", total: Number(inv.total) || 0 } });
+  const left = (Number(inv.total) || 0) - credits.reduce((s, c) => s + c.total, 0);
+  toast(left <= 1 ? "שויך. החשבונית זוכתה במלואה" : `שויך. נשאר לשלם על החשבונית ₪${fmtMoney(left)}`, 4000);
+  loadRows();
+}
+// זיכוי חדש: שואלים לאיזו חשבונית הוא שייך (אותו ספק)
+async function offerCreditFor(id, meta) {
+  if (!id) return;
+  let c = [];
+  try { c = (await creditCandidates(meta, id)).filter((o) => o.s !== null && o.s >= 0.5); } catch (e) { return; }
+  const inv = c[0]?.x; if (!inv) return;
+  const ok = await confirmBox(`הזיכוי (₪${fmtMoney(Math.abs(meta.total || 0))}) שייך לחשבונית של ${inv.supplier || "הספק"} מ-${fmtDate(inv.date)} על ₪${fmtMoney(inv.total || 0)}${inv.invoiceNumber ? ` (מס' ${inv.invoiceNumber})` : ""}?`, "כן, לשייך", false, "לא");
+  if (ok) await linkCredit(id, meta, inv).catch((e) => { console.error(e); toast("השיוך נכשל, נסי שוב"); });
+}
+/* ---- שיוך ידני מתוך המסמך: חשבונית ← קבלה פתוחה, זיכוי ← חשבונית ---- */
+let pickItems = [], pickRow = null;
+function updateLinkBtn(row) {
+  const b = $("vwLink");
+  if (row.kind !== "invoice") { b.hidden = true; return; }
+  b.hidden = false;
+  b.textContent = isCredit(row) ? (row.creditFor ? "📎 ביטול שיוך הזיכוי" : "📎 שיוך לחשבונית") : (row.paidBy ? "📎 ביטול שיוך לקבלה" : "📎 שיוך לקבלה");
+}
+async function findById(id, near) {
+  const all = await state.store.listByRange(dayShift(near, -400), dayShift(near, 400));
+  return all.find((x) => x.id === id);
+}
+$("vwLink").onclick = async () => {
+  const row = view.row; pickRow = row;
+  try {
+    if (isCredit(row) && row.creditFor) {
+      if (!(await confirmBox("לבטל את השיוך של הזיכוי לחשבונית?", "בטל שיוך", false))) return;
+      const inv = await findById(row.creditFor.id, row.creditFor.date || row.date);
+      if (inv) await state.store.updateDoc(inv.id, { credits: (inv.credits || []).filter((c) => c.id !== row.id) });
+      await state.store.updateDoc(row.id, { creditFor: null });
+      $("viewDlg").close(); toast("השיוך בוטל"); return loadRows();
+    }
+    if (!isCredit(row) && row.paidBy) {
+      if (!(await confirmBox("לבטל את השיוך של החשבונית לקבלה?", "בטל שיוך", false))) return;
+      const rc = await findById(row.paidBy.id, row.paidBy.date || row.date);
+      if (rc) await state.store.updateDoc(rc.id, { linked: (rc.linked || []).filter((x) => x.id !== row.id) });
+      await state.store.updateDoc(row.id, { paidBy: null });
+      $("viewDlg").close(); toast("השיוך בוטל"); loadRows(); return refreshOpen();
+    }
+    if (isCredit(row)) {
+      pickItems = (await creditCandidates(row, row.id)).map((o) => o.x).slice(0, 40);
+      $("pkTitle").textContent = "לאיזו חשבונית שייך הזיכוי?";
+      $("pkHint").textContent = "חשבוניות מהשנה האחרונה, קודם מאותו ספק:";
+      $("pkList").innerHTML = pickItems.length ? pickItems.map((x, i) => `<li><button type="button" class="at-item" data-pk="${i}"><b>${esc(x.supplier || "")} · ₪${fmtMoney(x.total || 0)}</b><span class="hint">${fmtDate(x.date)}${x.invoiceNumber ? ` · מס' ${esc(x.invoiceNumber)}` : ""}${creditedSum(x) ? ` · זוכה כבר ₪${fmtMoney(creditedSum(x))}` : ""}</span></button></li>`).join("") : `<li class="hint">לא מצאתי חשבוניות מתאימות.</li>`;
+    } else {
+      const open = await listOpen();
+      pickItems = open.map((o) => ({ o, s: nameScore(o.name || o.supplier || "", row.supplier || "") ?? 0 })).sort((a, b) => b.s - a.s).map((x) => x.o);
+      $("pkTitle").textContent = "לאיזו קבלה שייכת החשבונית?";
+      $("pkHint").textContent = "קבלות ודרישות תשלום שעדיין מחכות לחשבונית מס:";
+      $("pkList").innerHTML = pickItems.length ? pickItems.map((o, i) => `<li><button type="button" class="at-item" data-pk="${i}"><b>${esc(o.docType || "קבלה")} · ${esc(o.name || "")} · ₪${fmtMoney(o.amount || 0)}</b><span class="hint">${fmtDate(o.date)}${linkedSum(o) ? ` · חסר ₪${fmtMoney(remainingOf(o))}` : ""}</span></button></li>`).join("") : `<li class="hint">אין קבלות פתוחות.</li>`;
+    }
+    $("pickDlg").showModal();
+  } catch (e) { console.error(e); toast("לא הצלחתי לטעון, נסי שוב"); }
+};
+$("pkList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-pk]"); if (!b) return;
+  const target = pickItems[Number(b.dataset.pk)], row = pickRow;
+  $("pickDlg").close(); $("viewDlg").close();
+  try {
+    if (isCredit(row)) return await linkCredit(row.id, row, target);
+    const linked = [...(target.linked || []).filter((x) => x.id !== row.id), { id: row.id, total: Number(row.total) || 0, date: row.date || "" }];
+    await state.store.updateDoc(target.id, { linked });
+    await state.store.updateDoc(row.id, { paidBy: { id: target.id, date: target.date || "", docType: target.docType || "קבלה" } });
+    const left = (Number(target.amount) || 0) - linked.reduce((s, x) => s + x.total, 0);
+    toast(left > 1 ? `שויך. חסר עוד ₪${fmtMoney(left)}` : `שויך. ה${target.docType || "קבלה"} סגורה ✓`, 4000);
+    loadRows(); refreshOpen();
+  } catch (err) { console.error(err); toast("השיוך נכשל, נסי שוב"); }
+});
+$("pkClose").onclick = () => $("pickDlg").close();
+
 /* ---- קישור ידני: אילו חשבוניות שייכות לקבלה / דרישת תשלום ---- */
 const dayShift = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return localIso(d); };
 let linkRow = null, linkCands = [];
@@ -446,6 +543,11 @@ async function healLinks(all, from) {
       if (keep.length !== r.linked.length) { r.linked = keep; changed = true; await state.store.updateDoc(r.id, { linked: keep }).catch((e) => console.warn(e)); }
     }
     if (r.paidBy?.id && !byId.has(r.paidBy.id) && (r.paidBy.date || "") >= from) { r.paidBy = null; changed = true; await state.store.updateDoc(r.id, { paidBy: null }).catch((e) => console.warn(e)); }
+    if (r.credits?.length) {
+      const keep = r.credits.filter((x) => ids.has(x.id) || (x.date && x.date < from));
+      if (keep.length !== r.credits.length) { r.credits = keep; changed = true; await state.store.updateDoc(r.id, { credits: keep }).catch((e) => console.warn(e)); }
+    }
+    if (r.creditFor?.id && !byId.has(r.creditFor.id) && (r.creditFor.date || "") >= from) { r.creditFor = null; changed = true; await state.store.updateDoc(r.id, { creditFor: null }).catch((e) => console.warn(e)); }
   }
   return changed;
 }
@@ -474,7 +576,10 @@ async function offerLinkFor(id, meta) {
   let open = [];
   try { open = await listOpen(); } catch (e) { return; }
   const total = Number(meta.total) || 0;
-  const r = open.find((o) => { const s = nameScore(o.name || o.supplier || "", meta.supplier || ""); return s !== null && s >= 0.5 && (o.date || "") <= dayShift(meta.date || localIso(new Date()), 15); });
+  // אותו ספק. התאריך יכול להיות לפני או אחרי הקבלה (חשבוניות שמגיעות בחלקים), הקרוב ביותר קודם
+  const when = meta.date || localIso(new Date());
+  const r = open.filter((o) => { const s = nameScore(o.name || o.supplier || "", meta.supplier || ""); return s !== null && s >= 0.5 && Math.abs(daysBetween(o.date || when, when)) <= 365; })
+    .sort((a, b) => Math.abs(daysBetween(a.date || when, when)) - Math.abs(daysBetween(b.date || when, when)))[0];
   if (!r) return;
   if (!linkedSum(r) && Math.abs(total - (Number(r.amount) || 0)) <= 1) return;   // אותו סכום בדיוק: מתחבר לבד
   const got = linkedSum(r);
@@ -548,7 +653,7 @@ function renderTable() {
     ${cols.map((c) => {
       if (c.key === "idx") return `<td class="col-idx">${i + 1}</td>`;
       if (c.key === "thumb") return `<td><button class="thumb-btn" data-open aria-label="הגדלת המסמך">${r.thumb ? `<img class="thumb" src="${r.thumb}" alt="">` : `<span class="thumb"></span>`}${r.pageCount > 1 ? `<span class="thumb-badge">${r.pageCount}</span>` : ""}</button></td>`;
-      if (c.key === "note") return `<td class="note-cell">${payMark(r)}${allocMark(r)}${waitMark(r)}${fxNote(r) ? `<span class="pill fx-pill">${esc(fxNote(r))}</span> ` : ""}${r.late ? `<span class="pill pill-late">באיחור מ-${shortMonth(r.origMonth)}</span> ` : ""}${esc(r.note)}${r.details ? `<span class="details-line" title="${esc(r.details)}">${esc(r.details)}</span>` : ""}</td>`;
+      if (c.key === "note") return `<td class="note-cell">${creditMark(r)}${payMark(r)}${allocMark(r)}${waitMark(r)}${fxNote(r) ? `<span class="pill fx-pill">${esc(fxNote(r))}</span> ` : ""}${r.late ? `<span class="pill pill-late">באיחור מ-${shortMonth(r.origMonth)}</span> ` : ""}${esc(r.note)}${r.details ? `<span class="details-line" title="${esc(r.details)}">${esc(r.details)}</span>` : ""}</td>`;
       if (c.key === "supplier" || c.key === "name") return `<td class="name-cell">${esc(r[c.key])}</td>`;
       if (c.key === "kindTag") return `<td>${kindTag(r)}</td>`;
       if (c.key === "who") return `<td class="name-cell">${esc(r.kind === "invoice" ? r.supplier : r.name)}</td>`;
@@ -572,7 +677,7 @@ function renderTable() {
       <button class="thumb-btn" data-open aria-label="הגדלת המסמך">${r.thumb ? `<img class="thumb" src="${r.thumb}" alt="">` : `<span class="thumb"></span>`}${r.pageCount > 1 ? `<span class="thumb-badge">${r.pageCount}</span>` : ""}</button>
       <div class="card-main" data-open>
         <div class="card-title">${i + 1}. ${esc(r.kind === "invoice" ? r.supplier : `${r.docType || ""}${r.name ? " · " + r.name : ""}`)}</div>
-        <div class="card-sub">${mixed ? kindTag(r).replace(/<small[^>]*>.*<\/small>/, "") : ""}${payMark(r)}${allocMark(r)}${waitMark(r)}<span>${fmtDate(r.date)}</span>${r.kind === "invoice" && r.invoiceNumber ? `<span>מס' ${esc(r.invoiceNumber)}</span>` : ""}${r.late ? `<span class="pill pill-late">באיחור מ-${shortMonth(r.origMonth)}</span>` : ""}</div>
+        <div class="card-sub">${mixed ? kindTag(r).replace(/<small[^>]*>.*<\/small>/, "") : ""}${creditMark(r)}${payMark(r)}${allocMark(r)}${waitMark(r)}<span>${fmtDate(r.date)}</span>${r.kind === "invoice" && r.invoiceNumber ? `<span>מס' ${esc(r.invoiceNumber)}</span>` : ""}${r.late ? `<span class="pill pill-late">באיחור מ-${shortMonth(r.origMonth)}</span>` : ""}</div>
       </div>
       <div class="card-amt">${amountOf(r) != null ? "₪" + fmtMoney(amountOf(r)) : ""}${fxOrig(r, r.kind === "invoice" ? "total" : "amount") ? `<small class="fx-orig">${esc(fxOrig(r, r.kind === "invoice" ? "total" : "amount"))}</small>` : ""}${r.kind === "invoice" ? `<small>מע"מ ${fmtMoney(r.vat)}</small>` : ""}
         <label class="check" style="justify-content:flex-end;margin-top:4px"><input type="checkbox" class="rowSel" ${state.selected.has(r.id) ? "checked" : ""} aria-label="בחירה"></label></div>
@@ -679,6 +784,7 @@ async function openViewer(row) {
     row.note ? `<span>הערה: <b>${esc(row.note)}</b></span>` : "",
     row.details ? `<span class="vw-details">פירוט: <b>${esc(row.details)}</b></span>` : ""
   ].join("");
+  updateLinkBtn(row);
   $("vwBody").innerHTML = `<div class="busy"><span class="spinner"></span>טוען…</div>`;
   $("viewDlg").showModal();
   view.pages = await state.store.getPages(row.id);
@@ -911,6 +1017,7 @@ function fillReview(d, rec) {
   $("rvSupplier").value = d.supplier || ""; $("rvInvNo").value = d.invoiceNumber || ""; $("rvAlloc").value = d.allocation || "";
   $("rvDateI").value = d.date || ""; $("rvDateO").value = d.date || "";
   $("rvExempt").checked = !!d.exempt;
+  $("rvCredit").checked = !!d.credit || Number(d.total) < 0;
   $("rvTotal").value = d.total ?? ""; $("rvVat").value = d.vat ?? ""; $("rvNet").value = d.net ?? "";
   setDocType(d.docType && d.kind === "other" ? d.docType : "");
   $("rvName").value = d.name || ""; $("rvAmount").value = d.amount ?? "";
@@ -1108,6 +1215,9 @@ function collectMeta() {
       docType: "", name: "", amount: null, category: currentCat(), items: up.items || [], receipt: !!up.receipt
     });
     if (meta.net == null && meta.total != null && meta.vat != null) meta.net = r2(meta.total - meta.vat);
+    // חשבונית זיכוי: הכול במינוס
+    meta.credit = $("rvCredit").checked;
+    if (meta.credit) for (const k of ["total", "vat", "net"]) if (meta[k] != null) meta[k] = -Math.abs(meta[k]);
     if (!meta.supplier) return fieldError("rvSupplier", "חסר שם ספק");
     if (!date) return fieldError("rvDateI", "חסר תאריך");
     if (meta.total == null) return fieldError("rvTotal", "חסר סכום כולל");
@@ -1155,7 +1265,7 @@ $("upReview").addEventListener("submit", async (e) => {
       const newId = await state.store.addDoc(meta, up.pages);
       refreshUsage();
       toast(`נשמר בתיקיית ${monthName(month)}${meta.late ? " (באיחור)" : ""}`);
-      await offerLinkFor(newId, meta);
+      if (meta.credit) await offerCreditFor(newId, meta); else await offerLinkFor(newId, meta);
       if (isProforma(meta)) refreshOpen();
     }
     state.month = month;
@@ -1305,7 +1415,7 @@ async function saveBatch() {
   btn.disabled = false;
   refreshUsage();
   toast(`נשמרו ${saved} מסמכים`);
-  for (const { d } of todo) if (d.newId) await offerLinkFor(d.newId, d.meta);
+  for (const { d } of todo) if (d.newId) { if (d.meta.credit) await offerCreditFor(d.newId, d.meta); else await offerLinkFor(d.newId, d.meta); }
   refreshOpen();
   state.month = lastMonth;
   up.batch = null; renderBatchNav();

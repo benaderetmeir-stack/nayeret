@@ -1,5 +1,5 @@
 // זיהוי מסמכים עם Google Gemini (מכסה חינמית)
-import { askGemini, shrinkPages } from "./fastgem.js?v=20261125";
+import { askGemini, shrinkPages } from "./fastgem.js?v=20261209";
 const API = "https://generativelanguage.googleapis.com/v1beta/models/";
 const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
 
@@ -86,6 +86,9 @@ export function normalizeResult(r) {
     details: String(r.details || "").replace(/\s+/g, " ").trim().slice(0, 160),
     note: String(r.note || "").trim()
   };
+  // חשבונית זיכוי: תמיד במינוס (גם אם הזיהוי החזיר מספר חיובי), כדי שתוריד מהסכומים ומהמע"מ
+  out.credit = out.kind === "invoice" && /זיכוי/.test(out.docType);
+  if (out.credit) for (const k of ["total", "vat", "net"]) if (out[k] != null) out[k] = -Math.abs(out[k]);
   if (out.currency !== "ILS") { out.vat = 0; out.net = out.total; out.exempt = false; }
   if (out.exempt) { out.vat = 0; if (out.total != null) out.net = out.total; }
   if (out.total != null && out.vat != null && out.net == null) out.net = Math.round((out.total - out.vat) * 100) / 100;

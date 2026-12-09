@@ -504,3 +504,4 @@ button.big-choice { font: inherit; font-weight: 700; font-size: 17px; }
 .at-item:hover { border-color: #0E9AA7; }
 .g-login { margin-top: 18px; padding-top: 14px; border-top: 1px solid #E3E8EC; display: grid; gap: 8px; text-align: center; }
 .g-login .hint { margin: 0; }
+.pill-credit { background: #EEF4FF; color: #2F5BB7; border: 1px solid #B9CDF3; }
